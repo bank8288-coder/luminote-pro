@@ -1,0 +1,15 @@
+{
+  "name": "luminote-pro",
+  "version": "1.0.0",
+  "description": "LumiNote Pro — ColorNote Pro × iOS Notes Flagship Cloud Note-Taking PWA",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node tests/api.test.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "license": "MIT"
+}

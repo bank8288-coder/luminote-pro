@@ -1,0 +1,18 @@
+{
+  "name": "LumiNote Pro — 雲端極致筆記",
+  "short_name": "LumiNote",
+  "description": "結合 ColorNote 付費版與 iOS 筆記精髓的跨裝置雲端筆記本",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F5F5F7",
+  "theme_color": "#E5A900",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

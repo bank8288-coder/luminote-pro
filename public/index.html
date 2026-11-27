@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>LumiNote Pro — ColorNote × iOS 筆記 雲端旗艦版</title>
+  <meta name="description" content="結合 ColorNote 付費版彩色便利貼、待辦清單、日曆提醒與 iOS 筆記精髓的跨裝置雲端筆記 App，支援 AES-256 加密、版本歷史、手繪塗鴉與即時雲端同步。" />
+  <meta name="theme-color" content="#E5A900" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="LumiNote Pro" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="sidebarScrim" class="sidebar-scrim"></div>
+
+  <div id="appShell" class="app-shell">
+    <!-- ==================== PANE 1: SIDEBAR ==================== -->
+    <aside id="sidebarPane" class="sidebar-pane" aria-label="資料夾與分類導覽">
+      <header class="sidebar-header">
+        <div class="brand-lockup">
+          <img src="/icon.svg" alt="LumiNote Pro Logo" class="brand-icon" />
+          <div>
+            <h1 class="brand-title">LumiNote Pro</h1>
+            <span class="brand-sub">ColorNote × iOS 筆記</span>
+          </div>
+        </div>
+        <button id="themeToggleBtn" class="icon-btn" title="切換深色 / 淺色模式" aria-label="切換深色或淺色主題">
+          <svg id="themeIcon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+      </header>
+
+      <div class="quick-create-row">
+        <button id="newTextNoteBtn" class="btn-create btn-create-primary" title="新增文字筆記 (Ctrl/Cmd + N)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          文字筆記
+        </button>
+        <button id="newChecklistBtn" class="btn-create btn-create-secondary" title="新增 ColorNote 清單待辦">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          清單待辦
+        </button>
+      </div>
+
+      <nav class="sidebar-scroll" aria-label="筆記分類">
+        <div class="nav-section-label">智慧分類</div>
+        <div id="smartNavList"></div>
+
+        <div class="nav-section-label">
+          <span>資料夾</span>
+          <button id="addFolderBtn" class="icon-btn" style="width:22px;height:22px" title="新增資料夾" aria-label="新增資料夾">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
+        <div id="folderNavList"></div>
+
+        <div class="nav-section-label">智慧 #標籤</div>
+        <div id="tagsNavList" class="tags-wrap"></div>
+      </nav>
+
+      <footer class="sidebar-footer">
+        <button id="openCloudModalBtn" class="cloud-status-btn" title="開啟雲端儲存與跨裝置同步中心">
+          <span id="cloudStatusDot" class="cloud-dot"></span>
+          <span class="cloud-status-text">
+            <span id="cloudStatusTitle" class="cloud-status-title">本機安全保險庫</span>
+            <span id="cloudStatusSub" class="cloud-status-sub">點擊連接雲端同步與備份</span>
+          </span>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-muted);flex-shrink:0"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
+        </button>
+      </footer>
+    </aside>
+
+    <!-- ==================== PANE 2: NOTES LIST / STICKY GRID / CALENDAR ==================== -->
+    <section id="listPane" class="list-pane" aria-label="筆記列表">
+      <div class="list-header">
+        <div class="list-title-row">
+          <div style="display:flex;align-items:center;gap:6px;min-width:0">
+            <button id="mobileMenuBtn" class="icon-btn mobile-menu-btn" aria-label="開啟側邊欄">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
+            </button>
+            <h2 id="listHeading" class="list-heading"><span>所有筆記</span></h2>
+          </div>
+
+          <div class="segmented-control" role="tablist" aria-label="檢視模式">
+            <button id="viewListBtn" class="seg-btn active" data-view="list" title="iOS 詳細清單">清單</button>
+            <button id="viewGridBtn" class="seg-btn" data-view="grid" title="ColorNote 彩色便條牆">便條</button>
+            <button id="viewCalBtn" class="seg-btn" data-view="calendar" title="ColorNote 日曆視圖">日曆</button>
+          </div>
+        </div>
+
+        <div class="search-box">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+          <input id="searchInput" type="text" class="search-input" placeholder="搜尋筆記、清單、#標籤… (⌘K)" autocomplete="off" />
+          <button id="searchClearBtn" class="search-clear-btn" aria-label="清除搜尋">✕</button>
+        </div>
+
+        <div class="filter-bar">
+          <div id="colorFilterStrip" class="color-filter-strip" aria-label="依顏色篩選"></div>
+          <select id="sortSelect" class="sort-select" aria-label="排序方式">
+            <option value="updatedDesc">最近編輯</option>
+            <option value="createdDesc">建立時間</option>
+            <option value="colorGroup">依顏色分組</option>
+            <option value="titleAsc">標題 A-Z</option>
+            <option value="reminderAsc">提醒時間</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="trashBanner" style="display:none;padding:8px 14px;background:hsla(356,78%,54%,0.1);border-bottom:1px solid var(--border-subtle);align-items:center;justify-content:space-between;font-size:12.5px">
+        <span>最近刪除的筆記將於 30 天後永久清除</span>
+        <button id="emptyTrashBtn" class="btn btn-danger btn-sm">清空垃圾桶</button>
+      </div>
+
+      <div id="notesScroll" class="notes-scroll"></div>
+    </section>
+
+    <!-- ==================== PANE 3: EDITOR ==================== -->
+    <main id="editorPane" class="editor-pane" aria-label="筆記編輯器">
+      <div id="editorColorStrip" class="editor-color-strip"></div>
+
+      <!-- Empty State -->
+      <div id="editorEmptyState" class="empty-state">
+        <img src="/icon.svg" alt="" style="width:56px;height:56px;opacity:0.85" />
+        <div style="font-size:17px;font-weight:700;color:var(--text-primary)">選擇一則筆記，或立即開始記錄</div>
+        <div style="font-size:13px;max-width:340px">融合 ColorNote 付費版彩色便利貼與 iOS 筆記極致排版，支援即時雲端同步、AES-256 加密與版本時光機。</div>
+        <div style="display:flex;gap:8px;margin-top:6px">
+          <button id="emptyNewTextBtn" class="btn btn-primary">+ 新增文字筆記</button>
+          <button id="emptyNewCheckBtn" class="btn btn-secondary">☑ 新增清單待辦</button>
+        </div>
+      </div>
+
+      <!-- Active Note Editor Container -->
+      <div id="editorActiveWrap" style="display:none;flex-direction:column;height:100%;min-height:0">
+        <!-- Top Action Bar -->
+        <div class="editor-topbar">
+          <div class="editor-topbar-left">
+            <button id="mobileBackBtn" class="mobile-back-btn">‹ 筆記</button>
+            <select id="editorFolderSelect" class="editor-folder-select" aria-label="選擇資料夾"></select>
+            <button id="switchTypeBtn" class="type-switch-btn" title="在文字筆記與 ColorNote 清單間切換">
+              <span id="switchTypeLabel">切換為清單</span>
+            </button>
+          </div>
+
+          <div class="editor-topbar-right">
+            <!-- Color Picker Popover -->
+            <div class="popover-anchor">
+              <button id="colorPickerBtn" class="icon-btn" title="ColorNote 便利貼顏色與紙張樣式">
+                <span id="currentColorDot" class="swatch-dot" style="width:16px;height:16px;background:var(--cn-yellow-bar)"></span>
+              </button>
+              <div id="colorPopover" class="popover-menu" style="min-width:250px">
+                <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);padding:2px 4px">ColorNote 9 色便條主題</div>
+                <div id="colorPaletteGrid" class="palette-grid"></div>
+                <div style="height:1px;background:var(--border-subtle);margin:4px 0"></div>
+                <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);padding:2px 4px">iOS 紙張紋理</div>
+                <div id="paperStyleRow" style="display:grid;grid-template-columns:repeat(4,1fr);gap:5px">
+                  <button class="btn btn-secondary btn-sm" data-paper="plain">純淨</button>
+                  <button class="btn btn-secondary btn-sm" data-paper="lined">橫線</button>
+                  <button class="btn btn-secondary btn-sm" data-paper="grid">方格</button>
+                  <button class="btn btn-secondary btn-sm" data-paper="dotted">點陣</button>
+                </div>
+              </div>
+            </div>
+
+            <button id="pinNoteBtn" class="icon-btn" title="釘選置頂">📌</button>
+            <button id="reminderNoteBtn" class="icon-btn" title="設定提醒與日曆日期">🔔</button>
+            <button id="voiceNoteBtn" class="icon-btn" title="語音轉文字筆記 (Speech-to-Text)">🎙️</button>
+            <button id="shareNoteBtn" class="icon-btn" title="共用分享連結 (唯讀 / 協作複製)">🔗</button>
+            <button id="lockNoteBtn" class="icon-btn" title="AES-256 加密鎖定 / 解鎖">🔒</button>
+            <button id="historyNoteBtn" class="icon-btn" title="版本歷史時光機">🕒</button>
+            <button id="focusModeBtn" class="icon-btn" title="專注寫作模式">⛶</button>
+
+            <!-- More Menu -->
+            <div class="popover-anchor">
+              <button id="moreMenuBtn" class="icon-btn" title="更多操作">⋯</button>
+              <div id="morePopover" class="popover-menu">
+                <button id="openScannerMenuBtn" class="menu-action">📷 掃描文件增強 (iOS 掃描)</button>
+                <button id="importDocMenuBtn" class="menu-action">📥 匯入 PDF / Markdown / TXT</button>
+                <button id="duplicateNoteBtn" class="menu-action">📄 複製筆記副本</button>
+                <button id="exportMdBtn" class="menu-action">⬇️ 匯出 Markdown (.md)</button>
+                <button id="printNoteBtn" class="menu-action">🖨️ 列印 / 儲存為 PDF</button>
+                <button id="archiveNoteBtn" class="menu-action">📦 封存 / 取消封存</button>
+                <div style="height:1px;background:var(--border-subtle);margin:2px 0"></div>
+                <button id="restoreNoteBtn" class="menu-action" style="display:none">♻️ 從垃圾桶還原</button>
+                <button id="trashNoteBtn" class="menu-action danger">🗑️ 移至垃圾桶</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Voice Dictation Banner -->
+        <div id="voiceBanner" style="display:none;padding:8px 16px;background:hsla(356,78%,54%,0.12);border-bottom:1px solid var(--border-subtle);align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13px">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
+            <span style="width:10px;height:10px;border-radius:50%;background:var(--danger);animation:pulseDot 1s infinite;flex-shrink:0"></span>
+            <strong style="color:var(--danger);flex-shrink:0">語音辨識中</strong>
+            <span id="voiceInterimText" style="color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">請開始說話（清單模式將自動拆分為待辦項目）…</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px">
+            <select id="voiceLangSelect" class="sort-select" aria-label="語音辨識語言">
+              <option value="zh-TW">繁體中文</option>
+              <option value="en-US">English</option>
+              <option value="ja-JP">日本語</option>
+            </select>
+            <button id="voiceStopBtn" class="btn btn-danger btn-sm">停止錄音</button>
+          </div>
+        </div>
+
+        <!-- Rich Formatting Ribbon (Text Mode) -->
+        <div id="formatRibbon" class="format-ribbon" aria-label="文字格式工具列">
+          <button class="fmt-btn" data-cmd="formatBlock" data-val="H1" title="大標題">H1</button>
+          <button class="fmt-btn" data-cmd="formatBlock" data-val="H2" title="副標題">H2</button>
+          <button class="fmt-btn" data-cmd="formatBlock" data-val="H3" title="小標題">H3</button>
+          <button class="fmt-btn" data-cmd="formatBlock" data-val="P" title="內文">內文</button>
+          <span class="fmt-sep"></span>
+          <button class="fmt-btn" data-cmd="bold" title="粗體 (⌘B)"><b>B</b></button>
+          <button class="fmt-btn" data-cmd="italic" title="斜體 (⌘I)"><i>I</i></button>
+          <button class="fmt-btn" data-cmd="underline" title="底線 (⌘U)"><u>U</u></button>
+          <button class="fmt-btn" data-cmd="strikeThrough" title="刪除線"><s>S</s></button>
+          <button id="highlightBtn" class="fmt-btn" title="螢光筆標記">🖍 螢光</button>
+          <span class="fmt-sep"></span>
+          <button class="fmt-btn" data-cmd="insertUnorderedList" title="項目符號清單">• 清單</button>
+          <button class="fmt-btn" data-cmd="insertOrderedList" title="編號清單">1. 編號</button>
+          <button class="fmt-btn" data-cmd="formatBlock" data-val="BLOCKQUOTE" title="引言">❝ 引言</button>
+          <button id="insertCodeBtn" class="fmt-btn" title="程式碼區塊">&lt;/&gt;</button>
+          <span class="fmt-sep"></span>
+          <button id="insertTableBtn" class="fmt-btn" title="插入 iOS 可編輯表格">⊞ 表格</button>
+          <button id="openSketchBtn" class="fmt-btn" title="Apple Pencil 手繪塗鴉">✏️ 塗鴉</button>
+          <button id="openScannerBtn" class="fmt-btn" title="iOS 文件掃描增強">📷 掃描</button>
+          <button id="importDocBtn" class="fmt-btn" title="匯入 PDF / Markdown / TXT 文件">📥 PDF/文件</button>
+          <button id="insertImageBtn" class="fmt-btn" title="插入圖片附件">🖼️ 圖片</button>
+          <input id="imageFileInput" type="file" accept="image/*" style="display:none" />
+          <input id="docFileInput" type="file" accept=".pdf,.md,.txt,.html,application/pdf,text/plain,text/markdown" style="display:none" />
+        </div>
+
+        <!-- Locked Veil (Shown when note is locked & encrypted) -->
+        <div id="lockedShield" class="locked-shield" style="display:none">
+          <div class="lock-circle">🔒</div>
+          <div style="font-size:18px;font-weight:700">此筆記已使用 AES-256 加密鎖定</div>
+          <div id="lockedHintText" style="font-size:13px;color:var(--text-secondary);max-width:340px">
+            請輸入您的主密碼以在本地端安全解密並檢視內容。
+          </div>
+          <form id="unlockNoteForm" class="unlock-form">
+            <input id="unlockPasswordInput" type="password" class="text-input" placeholder="輸入主密碼…" autocomplete="current-password" required />
+            <button type="submit" class="btn btn-primary">解鎖</button>
+          </form>
+        </div>
+
+        <!-- Main Paper Editing Surface -->
+        <div id="editorSurface" class="editor-surface">
+          <div class="editor-inner">
+            <div id="editorMetaLine" class="editor-meta-line"></div>
+            <input id="noteTitleInput" type="text" class="note-title-input" placeholder="筆記標題…" />
+
+            <!-- Rich Text Area -->
+            <div id="noteRichtext" class="note-richtext" contenteditable="true" data-placeholder="開始輸入想法、貼上圖片，或輸入 #標籤 自動分類…"></div>
+
+            <!-- ColorNote Checklist Panel -->
+            <div id="checklistPanel" class="checklist-panel" style="display:none">
+              <div class="checklist-progress-wrap">
+                <div class="progress-track"><div id="checkProgressFill" class="progress-fill" style="width:0%"></div></div>
+                <span id="checkProgressLabel" class="progress-label">0 / 0 已完成</span>
+              </div>
+
+              <div class="checklist-add-bar">
+                <span style="color:var(--accent);font-weight:800;font-size:16px">+</span>
+                <input id="checklistAddInput" type="text" class="checklist-add-input" placeholder="輸入待辦項目後按 Enter 新增…" />
+                <button id="checklistAddBtn" class="btn btn-primary btn-sm">新增</button>
+              </div>
+
+              <div id="checklistItems" class="checklist-items"></div>
+
+              <div class="checklist-tools">
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-secondary);cursor:pointer">
+                  <input id="autoSortDoneToggle" type="checkbox" checked />
+                  已完成自動移至底部
+                </label>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <button id="uncheckAllBtn" class="btn btn-secondary btn-sm">全部取消勾選</button>
+                  <button id="clearDoneBtn" class="btn btn-danger btn-sm">清除已完成</button>
+                </div>
+              </div>
+
+              <textarea id="checklistSubnote" class="checklist-subnote" placeholder="補充備註（支援 #標籤）…"></textarea>
+            </div>
+
+            <!-- Attachments Gallery -->
+            <div id="attachmentsSection" class="attachments-section" style="display:none">
+              <div style="font-size:12px;font-weight:700;color:var(--text-muted)">圖片與手繪塗鴉附件</div>
+              <div id="attachmentsGrid" class="attachments-grid"></div>
+            </div>
+
+            <!-- Auto-extracted #Tags -->
+            <div id="editorTagsRow" class="editor-tags-row" style="display:none"></div>
+          </div>
+        </div>
+
+        <!-- Editor Footer -->
+        <footer class="editor-footer">
+          <span id="editorWordCount">0 字元</span>
+          <div style="display:flex;align-items:center;gap:10px">
+            <span id="editorVersionBadge">v1</span>
+            <span id="editorSaveState" style="color:var(--success);font-weight:600">✓ 已即時儲存</span>
+          </div>
+        </footer>
+      </div>
+    </main>
+  </div>
+
+  <!-- ==================== MODAL: CLOUD SYNC HUB ==================== -->
+  <div id="cloudModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cloudModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="cloudModalTitle" class="modal-title">☁️ 雲端儲存與跨裝置同步中心</h3>
+        <button class="icon-btn" data-close-modal="cloudModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="tabs-bar" style="flex-wrap:wrap">
+          <button class="tab-btn active" data-cloud-tab="server">自架伺服器</button>
+          <button class="tab-btn" data-cloud-tab="supabase">Supabase</button>
+          <button class="tab-btn" data-cloud-tab="firebase">Firebase</button>
+          <button class="tab-btn" data-cloud-tab="gdrive">Google Drive</button>
+          <button class="tab-btn" data-cloud-tab="gist">GitHub Gist</button>
+          <button class="tab-btn" data-cloud-tab="backup">備份還原</button>
+        </div>
+
+        <!-- Tab 1: Built-in Cloud Server -->
+        <div id="cloudTabServer" style="display:flex;flex-direction:column;gap:12px">
+          <div id="serverSignedOutView" style="display:flex;flex-direction:column;gap:11px">
+            <div style="font-size:13px;color:var(--text-secondary)">
+              登入或註冊 LumiNote 雲端帳號，即時在手機、平板與電腦間雙向同步筆記、版本歷史與資料夾（具備衝突副本保護）。
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="cloudServerUrlInput">雲端伺服器網址</label>
+              <input id="cloudServerUrlInput" type="url" class="text-input" placeholder="https://your-luminote-server.com" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="cloudEmailInput">電子郵件</label>
+              <input id="cloudEmailInput" type="email" class="text-input" placeholder="you@example.com" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="cloudPasswordInput">密碼（至少 6 字元）</label>
+              <input id="cloudPasswordInput" type="password" class="text-input" placeholder="••••••••" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="cloudNameInput">顯示名稱（註冊時選填）</label>
+              <input id="cloudNameInput" type="text" class="text-input" placeholder="我的筆記本" />
+            </div>
+            <div style="display:flex;gap:8px">
+              <button id="cloudLoginBtn" class="btn btn-primary" style="flex:1">登入並同步</button>
+              <button id="cloudRegisterBtn" class="btn btn-secondary" style="flex:1">建立新雲端帳號</button>
+            </div>
+          </div>
+
+          <div id="serverSignedInView" style="display:none;flex-direction:column;gap:12px">
+            <div style="padding:14px;border-radius:12px;background:var(--bg-app);border:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:5px">
+              <div style="font-weight:700;font-size:14.5px" id="signedInUserName">已連線</div>
+              <div style="font-size:12.5px;color:var(--text-secondary)" id="signedInUserEmail"></div>
+              <div style="font-size:12px;color:var(--text-muted)" id="signedInLastSync">上次同步：尚未同步</div>
+            </div>
+            <div style="display:flex;gap:8px">
+              <button id="syncNowBtn" class="btn btn-primary" style="flex:1">↻ 立即雲端同步</button>
+              <button id="cloudLogoutBtn" class="btn btn-danger">登出</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Supabase Cloud Sync -->
+        <div id="cloudTabSupabase" style="display:none;flex-direction:column;gap:11px">
+          <div style="font-size:13px;color:var(--text-secondary)">
+            免自架後端！在免費 Supabase 專案執行 <code>deploy/supabase-schema.sql</code> 後，輸入專案資訊即可跨 iOS / Android / 電腦即時同步 PostgreSQL 雲端資料庫。
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="sbUrlInput">Supabase Project URL</label>
+            <input id="sbUrlInput" type="url" class="text-input" placeholder="https://xxxx.supabase.co" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="sbAnonKeyInput">Supabase Anon Public Key</label>
+            <input id="sbAnonKeyInput" type="password" class="text-input" placeholder="eyJhbGciOiJIUzI1NiIs..." />
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <div class="field-group">
+              <label class="field-label" for="sbEmailInput">電子郵件</label>
+              <input id="sbEmailInput" type="email" class="text-input" placeholder="you@example.com" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="sbPassInput">密碼</label>
+              <input id="sbPassInput" type="password" class="text-input" placeholder="至少 6 字元" />
+            </div>
+          </div>
+          <div id="sbStatusBox" style="font-size:12px;color:var(--text-muted)">狀態：尚未連線</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button id="sbLoginBtn" class="btn btn-primary" style="flex:1">登入並同步</button>
+            <button id="sbSignupBtn" class="btn btn-secondary" style="flex:1">註冊帳號</button>
+            <button id="sbSyncNowBtn" class="btn btn-secondary">↻ 雙向同步</button>
+          </div>
+        </div>
+
+        <!-- Tab 3: Firebase Cloud Sync -->
+        <div id="cloudTabFirebase" style="display:none;flex-direction:column;gap:11px">
+          <div style="font-size:13px;color:var(--text-secondary)">
+            支援 Google Firebase Auth + Realtime Database！套用 <code>deploy/firebase-rules.json</code> 後即可秒級跨裝置同步。
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="fbApiKeyInput">Firebase Web API Key</label>
+            <input id="fbApiKeyInput" type="password" class="text-input" placeholder="AIzaSy..." />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="fbDbUrlInput">Realtime Database URL</label>
+            <input id="fbDbUrlInput" type="url" class="text-input" placeholder="https://your-project-default-rtdb.firebaseio.com" />
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <div class="field-group">
+              <label class="field-label" for="fbEmailInput">電子郵件</label>
+              <input id="fbEmailInput" type="email" class="text-input" placeholder="you@example.com" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="fbPassInput">密碼</label>
+              <input id="fbPassInput" type="password" class="text-input" placeholder="至少 6 字元" />
+            </div>
+          </div>
+          <div id="fbStatusBox" style="font-size:12px;color:var(--text-muted)">狀態：尚未連線</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button id="fbLoginBtn" class="btn btn-primary" style="flex:1">登入並同步</button>
+            <button id="fbSignupBtn" class="btn btn-secondary" style="flex:1">註冊帳號</button>
+            <button id="fbSyncNowBtn" class="btn btn-secondary">↻ 雙向同步</button>
+          </div>
+        </div>
+
+        <!-- Tab 4: Google Drive Cloud Sync -->
+        <div id="cloudTabGdrive" style="display:none;flex-direction:column;gap:11px">
+          <div style="font-size:13px;color:var(--text-secondary)">
+            直接將完整筆記保險庫 <code>LumiNote-Pro-CloudVault.json</code> 存入你的 Google 雲端硬碟（REST v3 API），支援跨裝置推拉合併。
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="gdAccessTokenInput">Google OAuth Access Token（需具備 <code>drive.file</code> 權限）</label>
+            <input id="gdAccessTokenInput" type="password" class="text-input" placeholder="ya29.a0Af..." />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="gdFileIdInput">雲端檔案 ID（首次上傳留空將自動建立）</label>
+            <input id="gdFileIdInput" type="text" class="text-input" placeholder="自動搜尋或建立 LumiNote-Pro-CloudVault.json" />
+          </div>
+          <div id="gdStatusBox" style="font-size:12px;color:var(--text-muted)">狀態：等待連線</div>
+          <div style="display:flex;gap:8px">
+            <button id="gdPushBtn" class="btn btn-primary" style="flex:1">⬆️ 上傳至 Google Drive</button>
+            <button id="gdPullBtn" class="btn btn-secondary" style="flex:1">⬇️ 從 Google Drive 還原</button>
+          </div>
+        </div>
+
+        <!-- Tab 5: GitHub Gist Personal Cloud -->
+        <div id="cloudTabGist" style="display:none;flex-direction:column;gap:12px">
+          <div style="font-size:13px;color:var(--text-secondary)">
+            無需自架伺服器！輸入具備 <code>gist</code> 權限的 GitHub Personal Access Token，即可將完整筆記保險庫安全同步至你的私人 GitHub Gist。
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="gistTokenInput">GitHub Personal Access Token</label>
+            <input id="gistTokenInput" type="password" class="text-input" placeholder="ghp_xxxxxxxxxxxx" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="gistIdInput">Gist ID（首次同步留空將自動建立私人 Gist）</label>
+            <input id="gistIdInput" type="text" class="text-input" placeholder="自動建立或貼上既有 Gist ID" />
+          </div>
+          <div style="display:flex;gap:8px">
+            <button id="gistPushBtn" class="btn btn-primary" style="flex:1">⬆️ 上傳至私人 Gist</button>
+            <button id="gistPullBtn" class="btn btn-secondary" style="flex:1">⬇️ 從 Gist 還原同步</button>
+          </div>
+        </div>
+
+        <!-- Tab 6: Backup & Restore -->
+        <div id="cloudTabBackup" style="display:none;flex-direction:column;gap:12px">
+          <div style="font-size:13px;color:var(--text-secondary)">
+            隨時匯出完整 <code>.luminote.json</code> 雲端封存檔（可搭配加密密碼保護），或匯入既有備份完整還原。
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="backupEncryptPass">選填：備份檔 AES-256 加密密碼（留空為純 JSON）</label>
+            <input id="backupEncryptPass" type="password" class="text-input" placeholder="輸入密碼以加密備份檔，或留空" />
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button id="exportBackupBtn" class="btn btn-primary" style="flex:1">⬇️ 下載完整備份</button>
+            <button id="importBackupTriggerBtn" class="btn btn-secondary" style="flex:1">⬆️ 匯入還原備份</button>
+            <input id="importBackupInput" type="file" accept=".json,.luminote" style="display:none" />
+          </div>
+          <button id="exportAllMdBtn" class="btn btn-secondary">📝 匯出全部筆記為單一 Markdown 檔案</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: SKETCH PAD (APPLE PENCIL) ==================== -->
+  <div id="sketchModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sketchModalTitle">
+    <div class="modal-card wide">
+      <div class="modal-header">
+        <h3 id="sketchModalTitle" class="modal-title">✏️ 手繪塗鴉畫板 (Apple Pencil / 觸控 / 滑鼠)</h3>
+        <button class="icon-btn" data-close-modal="sketchModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="sketch-toolbar">
+          <div style="display:flex;align-items:center;gap:6px">
+            <button class="btn btn-secondary btn-sm sketch-tool active" data-tool="pen">🖊 鋼筆</button>
+            <button class="btn btn-secondary btn-sm sketch-tool" data-tool="highlighter">🖍 螢光筆</button>
+            <button class="btn btn-secondary btn-sm sketch-tool" data-tool="eraser">🧽 橡皮擦</button>
+          </div>
+          <div id="sketchColors" style="display:flex;align-items:center;gap:6px"></div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <label style="font-size:12px;color:var(--text-secondary)">筆粗</label>
+            <input id="sketchSizeRange" type="range" min="2" max="24" value="4" style="width:80px" />
+            <button id="sketchUndoBtn" class="btn btn-secondary btn-sm">↩ 復原</button>
+            <button id="sketchClearBtn" class="btn btn-danger btn-sm">清除</button>
+          </div>
+        </div>
+        <div class="sketch-canvas-box">
+          <canvas id="sketchCanvas" width="900" height="460"></canvas>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-close-modal="sketchModal">取消</button>
+        <button id="sketchSaveBtn" class="btn btn-primary">插入塗鴉至筆記</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: REMINDER ==================== -->
+  <div id="reminderModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="reminderModalTitle">
+    <div class="modal-card" style="max-width:420px">
+      <div class="modal-header">
+        <h3 id="reminderModalTitle" class="modal-title">🔔 設定提醒與日曆排程</h3>
+        <button class="icon-btn" data-close-modal="reminderModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="field-group">
+          <label class="field-label" for="reminderDatetimeInput">日期與時間</label>
+          <input id="reminderDatetimeInput" type="datetime-local" class="text-input" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="reminderRepeatSelect">重複頻率</label>
+          <select id="reminderRepeatSelect" class="text-input">
+            <option value="none">不重複</option>
+            <option value="daily">每天重複</option>
+            <option value="weekly">每週重複</option>
+            <option value="monthly">每月重複</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="clearReminderBtn" class="btn btn-danger" style="margin-right:auto">移除提醒</button>
+        <button class="btn btn-secondary" data-close-modal="reminderModal">取消</button>
+        <button id="saveReminderBtn" class="btn btn-primary">儲存提醒</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: LOCK / MASTER PASSWORD ==================== -->
+  <div id="lockModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="lockModalTitle">
+    <div class="modal-card" style="max-width:420px">
+      <div class="modal-header">
+        <h3 id="lockModalTitle" class="modal-title">🔒 AES-256 筆記加密鎖定</h3>
+        <button class="icon-btn" data-close-modal="lockModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="lockModalDesc" style="font-size:13px;color:var(--text-secondary)">
+          筆記內容將透過 Web Crypto PBKDF2 + AES-256-GCM 在裝置端加密後儲存，確保最高隱私安全。
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="lockPassInput">主密碼（示範預設為 1234，可自由設定）</label>
+          <input id="lockPassInput" type="password" class="text-input" placeholder="輸入密碼…" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-close-modal="lockModal">取消</button>
+        <button id="confirmLockBtn" class="btn btn-primary">加密鎖定筆記</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: VERSION HISTORY ==================== -->
+  <div id="historyModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="historyModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="historyModalTitle" class="modal-title">🕒 版本歷史時光機</h3>
+        <button class="icon-btn" data-close-modal="historyModal">✕</button>
+      </div>
+      <div id="historyModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: NEW FOLDER ==================== -->
+  <div id="folderModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="folderModalTitle">
+    <div class="modal-card" style="max-width:400px">
+      <div class="modal-header">
+        <h3 id="folderModalTitle" class="modal-title">📁 新增資料夾</h3>
+        <button class="icon-btn" data-close-modal="folderModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="field-group">
+          <label class="field-label" for="folderNameInput">資料夾名稱</label>
+          <input id="folderNameInput" type="text" class="text-input" placeholder="例如：讀書心得、旅遊計畫…" />
+        </div>
+        <div class="field-group">
+          <label class="field-label">選擇圖示</label>
+          <div id="folderEmojiPicker" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-close-modal="folderModal">取消</button>
+        <button id="createFolderConfirmBtn" class="btn btn-primary">建立資料夾</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: iOS DOCUMENT SCANNER ==================== -->
+  <div id="scannerModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="scannerModalTitle">
+    <div class="modal-card wide">
+      <div class="modal-header">
+        <h3 id="scannerModalTitle" class="modal-title">📷 iOS 文件掃描與濾鏡增強器</h3>
+        <button class="icon-btn" data-close-modal="scannerModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button id="scanPickFileBtn" class="btn btn-primary btn-sm">📷 拍照 / 選擇文件圖片</button>
+            <input id="scanFileInput" type="file" accept="image/*" capture="environment" style="display:none" />
+            <button class="btn btn-secondary btn-sm scan-filter-btn active" data-scan-filter="bw">黑白文件</button>
+            <button class="btn btn-secondary btn-sm scan-filter-btn" data-scan-filter="gray">灰階高對比</button>
+            <button class="btn btn-secondary btn-sm scan-filter-btn" data-scan-filter="whiteboard">白板去黃</button>
+            <button class="btn btn-secondary btn-sm scan-filter-btn" data-scan-filter="color">彩色原圖</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px">
+            <label>對比 <input id="scanContrastRange" type="range" min="60" max="220" value="145" style="width:72px" /></label>
+            <label>亮度 <input id="scanBrightnessRange" type="range" min="-60" max="60" value="12" style="width:72px" /></label>
+            <button id="scanRotateBtn" class="btn btn-secondary btn-sm">↻ 旋轉 90°</button>
+          </div>
+        </div>
+        <div style="border:1px solid var(--border-strong);border-radius:12px;background:var(--bg-app);min-height:280px;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:10px">
+          <div id="scanEmptyHint" style="text-align:center;color:var(--text-muted);font-size:13px">
+            點擊上方「拍照 / 選擇文件圖片」，系統將自動套用 iOS 等級文件黑白/去陰影增強濾鏡。
+          </div>
+          <canvas id="scanCanvas" style="display:none;max-width:100%;max-height:380px;border-radius:8px;box-shadow:var(--shadow-sm)"></canvas>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-close-modal="scannerModal">取消</button>
+        <button id="scanInsertBtn" class="btn btn-primary" disabled>插入掃描文件至筆記</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: SHAREABLE NOTE LINKS ==================== -->
+  <div id="shareModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="shareModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="shareModalTitle" class="modal-title">🔗 共用與分享筆記連結</h3>
+        <button class="icon-btn" data-close-modal="shareModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="padding:12px 14px;border-radius:12px;background:var(--bg-app);border:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:8px">
+          <div style="font-weight:700;font-size:13.5px">⚡ 方式一：免伺服器即時壓縮分享連結（離線可用）</div>
+          <div style="font-size:12.5px;color:var(--text-secondary)">將此筆記以原生 Deflate 壓縮編碼為單一網址，對方開啟即可預覽並一鍵匯入到自己的 LumiNote。</div>
+          <div style="display:flex;gap:8px">
+            <input id="serverlessShareUrl" type="text" class="text-input" readonly placeholder="點擊下方產生壓縮分享網址…" />
+            <button id="copyServerlessShareBtn" class="btn btn-primary btn-sm" style="white-space:nowrap">複製連結</button>
+          </div>
+        </div>
+
+        <div style="padding:12px 14px;border-radius:12px;background:var(--bg-app);border:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:8px">
+          <div style="font-weight:700;font-size:13.5px">☁️ 方式二：雲端伺服器公開檢視頁（含瀏覽次數與過期控制）</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <div class="field-group">
+              <label class="field-label" for="shareExpirySelect">有效期限</label>
+              <select id="shareExpirySelect" class="text-input">
+                <option value="0">永久有效</option>
+                <option value="24">24 小時</option>
+                <option value="168" selected>7 天</option>
+                <option value="720">30 天</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="sharePermSelect">訪客權限</label>
+              <select id="sharePermSelect" class="text-input">
+                <option value="copy">唯讀 + 允許複製副本</option>
+                <option value="read">僅限唯讀檢視</option>
+              </select>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px">
+            <input id="serverShareUrl" type="text" class="text-input" readonly placeholder="登入雲端伺服器後可建立 /s/ 短網址…" />
+            <button id="createServerShareBtn" class="btn btn-secondary btn-sm" style="white-space:nowrap">產生雲端連結</button>
+            <button id="revokeServerShareBtn" class="btn btn-danger btn-sm" style="white-space:nowrap">撤銷</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: IMPORT SHARED NOTE ==================== -->
+  <div id="sharedImportModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sharedImportTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="sharedImportTitle" class="modal-title">📩 收到一則分享筆記</h3>
+        <button class="icon-btn" data-close-modal="sharedImportModal">✕</button>
+      </div>
+      <div id="sharedImportPreview" class="modal-body"></div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-close-modal="sharedImportModal">關閉</button>
+        <button id="confirmSharedImportBtn" class="btn btn-primary">複製到我的 LumiNote</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: IMAGE LIGHTBOX ==================== -->
+  <div id="lightboxModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div style="position:relative;max-width:92vw;max-height:92vh">
+      <img id="lightboxImg" src="" alt="附件預覽" style="max-width:90vw;max-height:86vh;border-radius:14px;box-shadow:var(--shadow-lg);background:#fff" />
+      <button class="icon-btn" data-close-modal="lightboxModal" style="position:absolute;top:-14px;right:-14px;background:var(--text-primary);color:var(--bg-list);border-radius:50%">✕</button>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+  <script src="/extensions.js"></script>
+</body>
+</html>
