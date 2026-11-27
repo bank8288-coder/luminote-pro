@@ -103,7 +103,7 @@
   };
 
   let cloudConfig = {
-    serverUrl: window.location.origin.startsWith('http') ? window.location.origin : '',
+    serverUrl: (window.location.origin.startsWith('http') && !window.location.hostname.endsWith('.luminote.local')) ? window.location.origin : '',
     token: null,
     user: null,
     lastSyncedAt: 0,
@@ -1348,6 +1348,11 @@
   }
 
   function downloadBlob(filename, content, mime = 'application/json') {
+    if (window.AndroidNative && typeof window.AndroidNative.saveFile === 'function') {
+      const bytes = new TextEncoder().encode(content);
+      window.AndroidNative.saveFile(filename, bytesToBase64(bytes), mime);
+      return;
+    }
     const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
