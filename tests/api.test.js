@@ -170,7 +170,15 @@ async function runTests() {
     res = await fetch(`${base}/api/share/${shareInfo.token}`);
     assert.equal(res.status, 404);
 
-    console.log('✅ All 11 Cloud Sync & Share Link API integration tests passed!');
+    // 12. Google Drive OAuth status & disconnect endpoints
+    res = await fetch(`${base}/api/gdrive/status`, { headers: authHeaders });
+    assert.equal(res.status, 200);
+    const gdStatus = await res.json();
+    assert.equal(gdStatus.connected, false);
+    res = await fetch(`${base}/api/gdrive/disconnect`, { method: 'DELETE', headers: authHeaders });
+    assert.equal(res.status, 200);
+
+    console.log('✅ All 12 Cloud Sync, Share Link & Google Drive OAuth API tests passed!');
   } finally {
     server.close();
     server.db.close();

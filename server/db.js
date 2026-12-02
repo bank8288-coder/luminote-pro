@@ -100,6 +100,19 @@ function createDatabase(dbPath) {
 
     CREATE INDEX IF NOT EXISTS idx_note_shares_note
       ON note_shares(user_id, note_id);
+
+    CREATE TABLE IF NOT EXISTS gdrive_tokens (
+      user_id TEXT PRIMARY KEY,
+      email TEXT NOT NULL DEFAULT '',
+      name TEXT NOT NULL DEFAULT '',
+      access_token TEXT NOT NULL,
+      refresh_token TEXT DEFAULT NULL,
+      expires_at INTEGER NOT NULL DEFAULT 0,
+      folder_id TEXT DEFAULT NULL,
+      file_id TEXT DEFAULT NULL,
+      updated_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
   `);
 
   return db;

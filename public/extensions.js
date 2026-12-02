@@ -13,7 +13,20 @@
   let extCloud = {
     supabase: { url: '', anonKey: '', email: '', accessToken: '', userId: '', lastSync: 0 },
     firebase: { apiKey: '', dbUrl: '', email: '', idToken: '', localId: '', lastSync: 0 },
-    gdrive: { accessToken: '', fileId: '', lastSync: 0 },
+    gdrive: {
+      connected: false,
+      mode: '',
+      email: '',
+      name: '',
+      clientId: '',
+      clientSecret: '',
+      accessToken: '',
+      expiresAt: 0,
+      folderId: '',
+      fileId: '',
+      autoBackup: true,
+      lastSync: 0,
+    },
   };
 
   function loadExtCloud() {
@@ -104,13 +117,11 @@
         : '狀態：尚未連線';
     }
 
+    setVal('gdClientIdInput', extCloud.gdrive.clientId);
+    setVal('gdClientSecretInput', extCloud.gdrive.clientSecret);
     setVal('gdAccessTokenInput', extCloud.gdrive.accessToken);
-    setVal('gdFileIdInput', extCloud.gdrive.fileId);
-    const gdStat = document.getElementById('gdStatusBox');
-    if (gdStat) {
-      gdStat.textContent = extCloud.gdrive.fileId
-        ? `狀態：已綁定檔案 ID ${extCloud.gdrive.fileId.slice(0, 14)}…${extCloud.gdrive.lastSync ? ' · 上次同步 ' + B.formatFullDateTime(extCloud.gdrive.lastSync) : ''}`
-        : '狀態：等待連線';
+    if (typeof window.__refreshGDriveUI === 'function') {
+      window.__refreshGDriveUI();
     }
   }
 
@@ -148,7 +159,7 @@
     });
     st.notes = [...nMap.values()];
     if (!st.activeNoteId && st.notes.length > 0) st.activeNoteId = st.notes[0].id;
-    B.persistState();
+    B.persistState(true);
     B.renderAll();
     return updatedCount;
   }
@@ -309,39 +320,290 @@
   }
 
   // =========================================================================
-  // 2C. Google Drive Cloud Sync (Drive REST v3 API)
+  // 2C. Google Drive One-Click Login & Continuous Background Auto-Backup
+  // Supports:
+  //   1) Server OAuth 2.0 (permanent refresh_token stored in SQLite)
+  //   2) Android APK Native PKCE OAuth (permanent refresh_token in Android)
+  //   3) Web Google Identity Services (GIS popup + silent prompt:'' refresh)
   // =========================================================================
   function setupGoogleDriveSync(B) {
+    const VAULT_FOLDER_NAME = 'LumiNote Pro 雲端備份';
     const VAULT_FILENAME = 'LumiNote-Pro-CloudVault.json';
+    const GDRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile';
 
-    async function findExistingVaultFile(token) {
-      const q = encodeURIComponent(`name='${VAULT_FILENAME}' and trashed=false`);
+    let gisTokenClient = null;
+    let gisLoadedClientId = '';
+    let autoBackupTimer = null;
+    let isSyncing = false;
+    let serverOAuthReady = false;
+
+    const isAndroidNativeOAuth = () =>
+      Boolean(window.AndroidNative && typeof window.AndroidNative.startGoogleLogin === 'function');
+
+    function refreshUI() {
+      const gd = extCloud.gdrive;
+      const signedOut = document.getElementById('gdSignedOutView');
+      const signedIn = document.getElementById('gdSignedInView');
+      if (signedOut) signedOut.style.display = gd.connected ? 'none' : 'flex';
+      if (signedIn) signedIn.style.display = gd.connected ? 'flex' : 'none';
+
+      const hint = document.getElementById('gdModeHint');
+      if (hint) {
+        if (serverOAuthReady) {
+          hint.textContent = '✨ 雲端伺服器已啟用 Google 永久自動續期，直接點擊登入即可！';
+        } else if (isAndroidNativeOAuth()) {
+          hint.textContent = '📱 Android 原生安全瀏覽器登入模式（永久保存續期權杖，登入一次即可持續備份）';
+        } else {
+          hint.textContent = '🌐 瀏覽器直連模式（支援靜默自動續期與背景持續備份）';
+        }
+      }
+
+      const emailEl = document.getElementById('gdSignedInEmail');
+      if (emailEl) emailEl.textContent = `☁️ ${gd.email || 'Google 帳號已連結'}`;
+
+      const badge = document.getElementById('gdLiveBadge');
+      if (badge) {
+        badge.textContent = isSyncing ? '同步中…' : (gd.autoBackup ? '持續備份中' : '手動備份');
+      }
+
+      const statusEl = document.getElementById('gdStatusBox');
+      if (statusEl) {
+        const modeLabel = { server: '永久續期伺服器', android: 'Android 永久續期', gis: '自動靜默續期', manual: '手動權杖' }[gd.mode] || '自動備份';
+        statusEl.textContent = gd.lastSync
+          ? `上次備份：${B.formatFullDateTime(gd.lastSync)}（${modeLabel}）`
+          : `已連結（${modeLabel}）· 準備首次備份`;
+      }
+
+      const linkEl = document.getElementById('gdOpenFolderLink');
+      if (linkEl) {
+        if (gd.folderId) {
+          linkEl.href = `https://drive.google.com/drive/folders/${gd.folderId}`;
+          linkEl.style.display = 'inline-block';
+        } else {
+          linkEl.style.display = 'none';
+        }
+      }
+
+      const toggle = document.getElementById('gdAutoBackupToggle');
+      if (toggle) toggle.checked = gd.autoBackup !== false;
+
+      if (gd.connected) {
+        updateSidebarCloudBadge(
+          gd.email ? `☁️ ${gd.email}` : '☁️ Google Drive 已連結',
+          isSyncing
+            ? '正在背景備份至 Google Drive…'
+            : (gd.lastSync ? `持續備份 · ${B.formatFullDateTime(gd.lastSync)}` : 'Google Drive 持續備份已啟用')
+        );
+      }
+    }
+    window.__refreshGDriveUI = refreshUI;
+
+    // Load Google Identity Services script dynamically for Web Direct Login
+    function loadGisScript() {
+      return new Promise((resolve, reject) => {
+        if (window.google?.accounts?.oauth2) return resolve();
+        const existing = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+        if (existing) {
+          existing.addEventListener('load', () => resolve());
+          existing.addEventListener('error', () => reject(new Error('無法載入 Google 登入元件')));
+          return;
+        }
+        const s = document.createElement('script');
+        s.src = 'https://accounts.google.com/gsi/client';
+        s.async = true;
+        s.defer = true;
+        s.onload = () => resolve();
+        s.onerror = () => reject(new Error('無法載入 Google 登入元件，請檢查網路連線'));
+        document.head.appendChild(s);
+      });
+    }
+
+    function requestGisToken(clientId, { silent = false, hintEmail = '' } = {}) {
+      return new Promise(async (resolve, reject) => {
+        try {
+          await loadGisScript();
+          if (!gisTokenClient || gisLoadedClientId !== clientId) {
+            gisTokenClient = window.google.accounts.oauth2.initTokenClient({
+              client_id: clientId,
+              scope: GDRIVE_SCOPE,
+              callback: () => {},
+            });
+            gisLoadedClientId = clientId;
+          }
+          gisTokenClient.callback = (resp) => {
+            if (resp && resp.access_token) resolve(resp);
+            else reject(new Error(resp?.error_description || resp?.error || 'Google 授權已取消'));
+          };
+          gisTokenClient.error_callback = (err) => {
+            reject(new Error(err?.message || '無法開啟 Google 登入視窗'));
+          };
+          const opts = silent ? { prompt: '' } : { prompt: 'select_account' };
+          if (hintEmail) opts.hint = hintEmail;
+          gisTokenClient.requestAccessToken(opts);
+        } catch (err) {
+          reject(err);
+        }
+      });
+    }
+
+    async function fetchGoogleUserInfo(token) {
+      try {
+        const res = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) return await res.json();
+      } catch {}
+      return {};
+    }
+
+    async function ensureDriveFolder(token) {
+      if (extCloud.gdrive.folderId) return extCloud.gdrive.folderId;
+      const q = encodeURIComponent(`name='${VAULT_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+      const sRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const sData = await sRes.json();
+      if (!sRes.ok) throw new Error(sData.error?.message || 'Google Drive 授權失效');
+      let folderId = sData.files?.[0]?.id || '';
+      if (!folderId) {
+        const cRes = await fetch('https://www.googleapis.com/drive/v3/files', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: VAULT_FOLDER_NAME, mimeType: 'application/vnd.google-apps.folder' }),
+        });
+        const cData = await cRes.json();
+        if (!cRes.ok) throw new Error(cData.error?.message || '建立備份資料夾失敗');
+        folderId = cData.id || '';
+      }
+      extCloud.gdrive.folderId = folderId;
+      saveExtCloud();
+      return folderId;
+    }
+
+    async function findVaultFile(token, folderId) {
+      if (extCloud.gdrive.fileId) return extCloud.gdrive.fileId;
+      const parentClause = folderId ? ` and '${folderId}' in parents` : '';
+      const q = encodeURIComponent(`name='${VAULT_FILENAME}'${parentClause} and trashed=false`);
       const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,modifiedTime)`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error?.message || 'Google Drive 授權無效或已過期');
+      if (!res.ok) throw new Error(data.error?.message || '查詢 Google Drive 檔案失敗');
       return data.files?.[0]?.id || '';
     }
 
-    async function gdPush() {
-      const token = (document.getElementById('gdAccessTokenInput')?.value || '').trim();
-      let fileId = (document.getElementById('gdFileIdInput')?.value || '').trim();
-      if (!token) return B.showToast('請輸入 Google OAuth Access Token', '⚠️');
+    async function getValidAccessToken({ allowInteractive = false } = {}) {
+      const gd = extCloud.gdrive;
+      const now = Date.now();
+
+      // Mode 2: Android Native PKCE Permanent Refresh Token
+      if (gd.mode === 'android' && isAndroidNativeOAuth()) {
+        const raw = window.AndroidNative.getFreshGoogleToken();
+        const parsed = JSON.parse(raw || '{}');
+        if (parsed.accessToken) {
+          gd.accessToken = parsed.accessToken;
+          gd.expiresAt = parsed.expiresAt || (now + 3000 * 1000);
+          if (parsed.email) gd.email = parsed.email;
+          saveExtCloud();
+          return parsed.accessToken;
+        }
+        throw new Error(parsed.error || 'Android Google 權杖續期失敗，請重新登入');
+      }
+
+      // Return cached token if still fresh (> 3 min remaining)
+      if (gd.accessToken && gd.expiresAt > now + 180000) {
+        return gd.accessToken;
+      }
+
+      // Mode 3: Web GIS Silent Auto-Refresh
+      if (gd.mode === 'gis' && gd.clientId) {
+        try {
+          const resp = await requestGisToken(gd.clientId, { silent: true, hintEmail: gd.email });
+          gd.accessToken = resp.access_token;
+          gd.expiresAt = now + (Number(resp.expires_in || 3600) - 120) * 1000;
+          saveExtCloud();
+          return gd.accessToken;
+        } catch (silentErr) {
+          if (allowInteractive) {
+            const resp = await requestGisToken(gd.clientId, { silent: false, hintEmail: gd.email });
+            gd.accessToken = resp.access_token;
+            gd.expiresAt = now + (Number(resp.expires_in || 3600) - 120) * 1000;
+            saveExtCloud();
+            return gd.accessToken;
+          }
+          throw silentErr;
+        }
+      }
+
+      if (gd.accessToken) return gd.accessToken;
+      throw new Error('尚未取得有效的 Google Drive 權杖');
+    }
+
+    async function performGoogleDriveSync({ silent = false } = {}) {
+      const gd = extCloud.gdrive;
+      if (!gd.connected || isSyncing) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+      isSyncing = true;
+      refreshUI();
 
       try {
-        if (!fileId) fileId = await findExistingVaultFile(token);
+        // Mode 1: Server-Managed Permanent OAuth Sync
+        if (gd.mode === 'server') {
+          const cfg = B.getCloudConfig();
+          if (!cfg.token || !cfg.serverUrl) throw new Error('請先登入 LumiNote 雲端伺服器');
+          const res = await fetch(`${cfg.serverUrl}/api/gdrive/sync`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.token}` },
+            body: JSON.stringify({ vault: buildVaultSnapshot(B) }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Google Drive 伺服器同步失敗');
+          if (data.vault) smartMergeVault(B, data.vault);
+          gd.email = data.email || gd.email;
+          gd.folderId = data.folderId || gd.folderId;
+          gd.fileId = data.fileId || gd.fileId;
+          gd.lastSync = data.syncedAt || Date.now();
+          saveExtCloud();
+          if (!silent) B.showToast('已完成 Google Drive 雲端雙向備份！', '☁️');
+          return;
+        }
+
+        // Mode 2 / 3 / Manual: Direct Google Drive REST v3 Bidirectional Merge + Upload
+        const token = await getValidAccessToken({ allowInteractive: !silent });
+        const folderId = await ensureDriveFolder(token);
+        let fileId = await findVaultFile(token, folderId);
+
+        // Pull remote first and merge newer notes so multi-device edits never clobber
+        if (fileId) {
+          const dlRes = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (dlRes.ok) {
+            const remoteVault = await dlRes.json().catch(() => null);
+            if (remoteVault && Array.isArray(remoteVault.notes)) {
+              smartMergeVault(B, remoteVault);
+            }
+          } else if (dlRes.status === 404) {
+            fileId = '';
+            gd.fileId = '';
+          }
+        }
+
+        // Push merged snapshot into dedicated folder
         const payload = JSON.stringify(buildVaultSnapshot(B), null, 2);
-        const metadata = { name: VAULT_FILENAME, mimeType: 'application/json' };
+        const metadata = fileId
+          ? { name: VAULT_FILENAME, mimeType: 'application/json' }
+          : { name: VAULT_FILENAME, mimeType: 'application/json', ...(folderId ? { parents: [folderId] } : {}) };
         const boundary = '-------luminote314159265';
         const multipartBody =
           `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n` +
           `--${boundary}\r\nContent-Type: application/json\r\n\r\n${payload}\r\n--${boundary}--`;
 
-        const url = fileId
+        const upUrl = fileId
           ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(fileId)}?uploadType=multipart`
           : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
-        const res = await fetch(url, {
+        const upRes = await fetch(upUrl, {
           method: fileId ? 'PATCH' : 'POST',
           headers: {
             Authorization: `Bearer ${token}`,
@@ -349,47 +611,257 @@
           },
           body: multipartBody,
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error?.message || 'Google Drive 上傳失敗');
+        const upData = await upRes.json();
+        if (!upRes.ok) throw new Error(upData.error?.message || 'Google Drive 上傳失敗');
 
-        extCloud.gdrive = { accessToken: token, fileId: data.id || fileId, lastSync: Date.now() };
+        gd.fileId = upData.id || fileId;
+        gd.lastSync = Date.now();
         saveExtCloud();
-        populateCloudInputs(B);
-        updateSidebarCloudBadge('📁 Google Drive 已同步', B.formatFullDateTime(extCloud.gdrive.lastSync));
-        B.showToast('已安全上傳至 Google Drive！', '☁️');
+        if (!silent) B.showToast('已完成 Google Drive 雲端雙向備份！', '☁️');
       } catch (err) {
-        B.showToast(err.message || 'Google Drive 上傳失敗', '❌');
+        if (!silent) B.showToast(err.message || 'Google Drive 備份失敗', '❌');
+      } finally {
+        isSyncing = false;
+        refreshUI();
       }
     }
 
-    async function gdPull() {
-      const token = (document.getElementById('gdAccessTokenInput')?.value || '').trim();
-      let fileId = (document.getElementById('gdFileIdInput')?.value || '').trim();
-      if (!token) return B.showToast('請輸入 Google OAuth Access Token', '⚠️');
+    function scheduleAutoBackup() {
+      const gd = extCloud.gdrive;
+      if (!gd.connected || gd.autoBackup === false) return;
+      clearTimeout(autoBackupTimer);
+      autoBackupTimer = setTimeout(() => {
+        performGoogleDriveSync({ silent: true });
+      }, 4000);
+    }
 
+    // One-Click Google Sign-In Dispatcher
+    async function handleOneClickGoogleSignIn() {
+      const cfg = B.getCloudConfig();
+
+      // Priority 1: Server-side Permanent OAuth (zero Client ID needed on client!)
+      if (serverOAuthReady && cfg.token && cfg.serverUrl) {
+        try {
+          const res = await fetch(`${cfg.serverUrl}/api/gdrive/auth-url`, {
+            headers: { Authorization: `Bearer ${cfg.token}` },
+          });
+          const data = await res.json();
+          if (!res.ok || !data.authUrl) throw new Error(data.error || '無法取得 Google 授權網址');
+          window.open(data.authUrl, 'luminote_gdrive_oauth', 'width=520,height=640');
+          B.showToast('請在新視窗完成 Google 登入授權…', '☁️');
+          return;
+        } catch (err) {
+          return B.showToast(err.message, '❌');
+        }
+      }
+
+      const clientId = (document.getElementById('gdClientIdInput')?.value || extCloud.gdrive.clientId || '').trim();
+      const clientSecret = (document.getElementById('gdClientSecretInput')?.value || extCloud.gdrive.clientSecret || '').trim();
+
+      if (!clientId) {
+        const details = document.getElementById('gdClientConfigDetails');
+        if (details) details.open = true;
+        document.getElementById('gdClientIdInput')?.focus();
+        return B.showToast('免伺服器模式首次使用，請先貼上一次 Google OAuth Client ID', '⚙️');
+      }
+
+      extCloud.gdrive.clientId = clientId;
+      extCloud.gdrive.clientSecret = clientSecret;
+      saveExtCloud();
+
+      // Priority 2: Android APK Native PKCE Loopback OAuth (Permanent refresh_token!)
+      if (isAndroidNativeOAuth()) {
+        window.AndroidNative.startGoogleLogin(clientId, clientSecret);
+        B.showToast('已開啟安全瀏覽器登入 Google，完成後將自動返回…', '📱');
+        return;
+      }
+
+      // Priority 3: Web Google Identity Services Popup + Silent Auto-Refresh
       try {
-        if (!fileId) fileId = await findExistingVaultFile(token);
-        if (!fileId) throw new Error(`在 Google Drive 找不到 ${VAULT_FILENAME}`);
-
-        const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!res.ok) throw new Error('無法下載 Google Drive 備份檔案');
-        const remote = await res.json();
-        smartMergeVault(B, remote);
-
-        extCloud.gdrive = { accessToken: token, fileId, lastSync: Date.now() };
+        const resp = await requestGisToken(clientId, { silent: false });
+        const info = await fetchGoogleUserInfo(resp.access_token);
+        extCloud.gdrive = {
+          ...extCloud.gdrive,
+          connected: true,
+          mode: 'gis',
+          email: info.email || '',
+          name: info.name || '',
+          accessToken: resp.access_token,
+          expiresAt: Date.now() + (Number(resp.expires_in || 3600) - 120) * 1000,
+          autoBackup: true,
+        };
         saveExtCloud();
-        populateCloudInputs(B);
-        updateSidebarCloudBadge('📁 Google Drive 已同步', B.formatFullDateTime(extCloud.gdrive.lastSync));
-        B.showToast(`已從 Google Drive 還原 ${(remote.notes || []).length} 則筆記！`, '☁️');
+        refreshUI();
+        B.showToast(`已登入 ${info.email || 'Google 帳號'}！開始首次備份…`, '☁️');
+        await performGoogleDriveSync({ silent: false });
       } catch (err) {
-        B.showToast(err.message || 'Google Drive 還原失敗', '❌');
+        B.showToast(err.message || 'Google 登入失敗', '❌');
       }
     }
 
-    document.getElementById('gdPushBtn')?.addEventListener('click', gdPush);
-    document.getElementById('gdPullBtn')?.addEventListener('click', gdPull);
+    // Callback invoked by Android MainActivity after native PKCE OAuth completes
+    window.__onAndroidGoogleAuth = async (rawJson) => {
+      try {
+        const res = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+        if (!res.ok) {
+          B.showToast(res.error || 'Google 登入未完成', '⚠️');
+          return;
+        }
+        extCloud.gdrive = {
+          ...extCloud.gdrive,
+          connected: true,
+          mode: 'android',
+          email: res.email || '',
+          name: res.name || '',
+          accessToken: res.accessToken || '',
+          expiresAt: res.expiresAt || (Date.now() + 3000 * 1000),
+          autoBackup: true,
+        };
+        saveExtCloud();
+        refreshUI();
+        B.showToast(`已登入 ${res.email || 'Google'}，永久自動持續備份已啟動！`, '☁️');
+        await performGoogleDriveSync({ silent: false });
+      } catch (err) {
+        B.showToast(`Google 登入回傳解析失敗：${err.message}`, '❌');
+      }
+    };
+
+    // Callback from Server OAuth Popup
+    window.addEventListener('message', async (ev) => {
+      if (ev.data?.type === 'luminote-gdrive-connected' && ev.data.ok) {
+        await checkServerGDriveStatus();
+        if (extCloud.gdrive.connected) {
+          B.showToast('Google Drive 永久自動備份已啟用！', '☁️');
+          await performGoogleDriveSync({ silent: false });
+        }
+      }
+    });
+
+    async function checkServerGDriveStatus() {
+      const cfg = B.getCloudConfig();
+      if (!cfg.serverUrl) return;
+      try {
+        const headers = cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {};
+        const res = await fetch(`${cfg.serverUrl}/api/gdrive/status`, { headers });
+        if (!res.ok) return;
+        const data = await res.json();
+        serverOAuthReady = Boolean(data.serverConfigured);
+        if (data.connected) {
+          extCloud.gdrive = {
+            ...extCloud.gdrive,
+            connected: true,
+            mode: 'server',
+            email: data.email || extCloud.gdrive.email,
+            name: data.name || extCloud.gdrive.name,
+            folderId: data.folderId || extCloud.gdrive.folderId,
+            fileId: data.fileId || extCloud.gdrive.fileId,
+            lastSync: data.updatedAt || extCloud.gdrive.lastSync,
+          };
+          saveExtCloud();
+        }
+        refreshUI();
+      } catch {}
+    }
+
+    // Restore Android native persisted Google session on app startup
+    if (isAndroidNativeOAuth()) {
+      try {
+        const st = JSON.parse(window.AndroidNative.getGoogleAuthStatus() || '{}');
+        if (st.connected) {
+          extCloud.gdrive = {
+            ...extCloud.gdrive,
+            connected: true,
+            mode: 'android',
+            email: st.email || extCloud.gdrive.email,
+            name: st.name || extCloud.gdrive.name,
+          };
+          saveExtCloud();
+        }
+      } catch {}
+    }
+
+    // Bind UI Controls
+    document.getElementById('gdGoogleSignInBtn')?.addEventListener('click', handleOneClickGoogleSignIn);
+    document.getElementById('gdSaveClientBtn')?.addEventListener('click', () => {
+      extCloud.gdrive.clientId = (document.getElementById('gdClientIdInput')?.value || '').trim();
+      extCloud.gdrive.clientSecret = (document.getElementById('gdClientSecretInput')?.value || '').trim();
+      saveExtCloud();
+      B.showToast('已儲存 Google OAuth 設定，現在點擊上方登入即可！', '💾');
+    });
+    document.getElementById('gdSyncNowBtn')?.addEventListener('click', () => performGoogleDriveSync({ silent: false }));
+    document.getElementById('gdAutoBackupToggle')?.addEventListener('change', (e) => {
+      extCloud.gdrive.autoBackup = e.target.checked;
+      saveExtCloud();
+      refreshUI();
+      B.showToast(e.target.checked ? '已開啟 Google Drive 持續自動備份' : '已暫停自動備份（仍可手動同步）', '☁️');
+    });
+    document.getElementById('gdDisconnectBtn')?.addEventListener('click', async () => {
+      if (extCloud.gdrive.mode === 'server') {
+        const cfg = B.getCloudConfig();
+        if (cfg.token && cfg.serverUrl) {
+          await fetch(`${cfg.serverUrl}/api/gdrive/disconnect`, { method: 'DELETE', headers: { Authorization: `Bearer ${cfg.token}` } }).catch(() => {});
+        }
+      } else if (extCloud.gdrive.mode === 'android' && isAndroidNativeOAuth()) {
+        window.AndroidNative.signOutGoogle();
+      }
+      extCloud.gdrive = {
+        ...extCloud.gdrive,
+        connected: false,
+        mode: '',
+        email: '',
+        name: '',
+        accessToken: '',
+        expiresAt: 0,
+      };
+      saveExtCloud();
+      refreshUI();
+      B.renderCloudStatus();
+      B.showToast('已中斷 Google Drive 連結（本機與雲端已有筆記皆安全保留）', '👋');
+    });
+
+    // Legacy Advanced Manual Token Fallback
+    document.getElementById('gdPushBtn')?.addEventListener('click', async () => {
+      const tk = (document.getElementById('gdAccessTokenInput')?.value || '').trim();
+      if (!tk) return B.showToast('請輸入 Access Token', '⚠️');
+      extCloud.gdrive = { ...extCloud.gdrive, connected: true, mode: 'manual', accessToken: tk, expiresAt: Date.now() + 3300 * 1000 };
+      saveExtCloud();
+      await performGoogleDriveSync({ silent: false });
+    });
+    document.getElementById('gdPullBtn')?.addEventListener('click', async () => {
+      const tk = (document.getElementById('gdAccessTokenInput')?.value || '').trim();
+      if (!tk) return B.showToast('請輸入 Access Token', '⚠️');
+      extCloud.gdrive = { ...extCloud.gdrive, connected: true, mode: 'manual', accessToken: tk, expiresAt: Date.now() + 3300 * 1000 };
+      saveExtCloud();
+      await performGoogleDriveSync({ silent: false });
+    });
+
+    // Continuous Background Auto-Backup Event Listeners
+    window.addEventListener('luminote:changed', scheduleAutoBackup);
+    window.addEventListener('online', () => {
+      if (extCloud.gdrive.connected && extCloud.gdrive.autoBackup !== false) {
+        performGoogleDriveSync({ silent: true });
+      }
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && extCloud.gdrive.connected && extCloud.gdrive.autoBackup !== false) {
+        if (Date.now() - (extCloud.gdrive.lastSync || 0) > 60000) {
+          performGoogleDriveSync({ silent: true });
+        }
+      }
+    });
+    setInterval(() => {
+      if (extCloud.gdrive.connected && extCloud.gdrive.autoBackup !== false) {
+        performGoogleDriveSync({ silent: true });
+      }
+    }, 5 * 60 * 1000);
+
+    // Initial check & startup background sync
+    checkServerGDriveStatus().then(() => {
+      refreshUI();
+      if (extCloud.gdrive.connected && extCloud.gdrive.autoBackup !== false) {
+        setTimeout(() => performGoogleDriveSync({ silent: true }), 1500);
+      }
+    });
   }
 
   function updateSidebarCloudBadge(title, sub) {

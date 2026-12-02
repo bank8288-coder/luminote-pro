@@ -193,7 +193,7 @@
     }, 2800);
   }
 
-  function persistState() {
+  function persistState(silent = false) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         theme: state.theme,
@@ -204,6 +204,9 @@
         sortBy: state.sortBy,
         autoSortDone: state.autoSortDone,
       }));
+      if (!silent) {
+        window.dispatchEvent(new CustomEvent('luminote:changed'));
+      }
     } catch (err) {
       console.warn('LocalStorage quota warning:', err);
     }

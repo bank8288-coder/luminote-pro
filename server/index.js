@@ -680,6 +680,243 @@ function createAppServer(options = {}) {
         return;
       }
 
+      // =====================================================================
+      // Google Drive OAuth 2.0 (Permanent Refresh Token + Continuous Backup)
+      // =====================================================================
+      const googleClientId = process.env.GOOGLE_CLIENT_ID || '';
+      const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET || '';
+      const getRedirectUri = () => {
+        if (process.env.GOOGLE_REDIRECT_URI) return process.env.GOOGLE_REDIRECT_URI;
+        const proto = req.headers['x-forwarded-proto'] || 'http';
+        return `${proto}://${req.headers.host}/api/gdrive/callback`;
+      };
+
+      if (req.method === 'GET' && pathname === '/api/gdrive/status') {
+        const user = authenticate(req);
+        const configured = Boolean(googleClientId && googleClientSecret);
+        if (!user) {
+          return sendJson(res, 200, { serverConfigured: configured, connected: false });
+        }
+        const row = db.prepare('SELECT email, name, folder_id, file_id, expires_at, updated_at, refresh_token FROM gdrive_tokens WHERE user_id = ?').get(user.id);
+        return sendJson(res, 200, {
+          serverConfigured: configured,
+          connected: Boolean(row),
+          hasRefreshToken: Boolean(row && row.refresh_token),
+          email: row?.email || '',
+          name: row?.name || '',
+          folderId: row?.folder_id || '',
+          fileId: row?.file_id || '',
+          folderUrl: row?.folder_id ? `https://drive.google.com/drive/folders/${row.folder_id}` : '',
+          updatedAt: row?.updated_at || 0,
+        });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/gdrive/auth-url') {
+        const user = authenticate(req);
+        if (!user) return sendJson(res, 401, { error: '請先登入 LumiNote 帳號' });
+        if (!googleClientId || !googleClientSecret) {
+          return sendJson(res, 400, { error: '伺服器尚未設定 GOOGLE_CLIENT_ID 與 GOOGLE_CLIENT_SECRET 環境變數' });
+        }
+        const stateToken = signToken({ userId: user.id, purpose: 'gdrive_oauth' });
+        const params = new URLSearchParams({
+          client_id: googleClientId,
+          redirect_uri: getRedirectUri(),
+          response_type: 'code',
+          scope: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile',
+          access_type: 'offline',
+          prompt: 'consent',
+          include_granted_scopes: 'true',
+          state: stateToken,
+        });
+        return sendJson(res, 200, { authUrl: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}` });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/gdrive/callback') {
+        const code = urlObj.searchParams.get('code');
+        const stateParam = urlObj.searchParams.get('state');
+        const errParam = urlObj.searchParams.get('error');
+        const renderResultPage = (ok, msg) => {
+          const html = `<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Google Drive 連結結果</title></head><body style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#F5F5F7;margin:0"><div style="background:#fff;padding:28px 32px;border-radius:18px;box-shadow:0 12px 36px rgba(0,0,0,0.08);text-align:center;max-width:360px"><div style="font-size:38px">${ok ? '✅' : '⚠️'}</div><h2 style="margin:10px 0 8px">${ok ? 'Google Drive 連結成功！' : '授權未完成'}</h2><p style="font-size:13.5px;color:#6E6E73">${msg}</p><script>if(window.opener){window.opener.postMessage({type:'luminote-gdrive-connected',ok:${ok}},'*');setTimeout(()=>window.close(),1200);}</script></div></body></html>`;
+          res.writeHead(ok ? 200 : 400, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(html);
+        };
+        if (errParam || !code || !stateParam) {
+          return renderResultPage(false, errParam || '缺少授權參數，請回到 LumiNote Pro 重試。');
+        }
+        const statePayload = verifyToken(stateParam);
+        if (!statePayload || statePayload.purpose !== 'gdrive_oauth' || !statePayload.userId) {
+          return renderResultPage(false, '授權狀態已過期，請回到 LumiNote Pro 重新登入。');
+        }
+        const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            code,
+            client_id: googleClientId,
+            client_secret: googleClientSecret,
+            redirect_uri: getRedirectUri(),
+            grant_type: 'authorization_code',
+          }),
+        });
+        const tokenData = await tokenRes.json();
+        if (!tokenRes.ok || !tokenData.access_token) {
+          return renderResultPage(false, tokenData.error_description || '交換 Google 權杖失敗');
+        }
+
+        let gEmail = '';
+        let gName = '';
+        try {
+          const uRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+            headers: { Authorization: `Bearer ${tokenData.access_token}` },
+          });
+          if (uRes.ok) {
+            const u = await uRes.json();
+            gEmail = u.email || '';
+            gName = u.name || '';
+          }
+        } catch {}
+
+        const existing = db.prepare('SELECT refresh_token, folder_id, file_id FROM gdrive_tokens WHERE user_id = ?').get(statePayload.userId);
+        const now = Date.now();
+        const expiresAt = now + (Number(tokenData.expires_in || 3600) - 120) * 1000;
+        const refreshToken = tokenData.refresh_token || existing?.refresh_token || null;
+
+        db.prepare(`
+          INSERT OR REPLACE INTO gdrive_tokens (user_id, email, name, access_token, refresh_token, expires_at, folder_id, file_id, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(statePayload.userId, gEmail, gName, tokenData.access_token, refreshToken, expiresAt, existing?.folder_id || null, existing?.file_id || null, now);
+
+        return renderResultPage(true, `已連結 ${gEmail || 'Google 帳號'}，今後將自動持續備份至 Google 雲端硬碟。`);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/gdrive/sync') {
+        const user = authenticate(req);
+        if (!user) return sendJson(res, 401, { error: '未授權' });
+        const row = db.prepare('SELECT * FROM gdrive_tokens WHERE user_id = ?').get(user.id);
+        if (!row) return sendJson(res, 400, { error: '尚未連結 Google Drive 帳號' });
+
+        let accessToken = row.access_token;
+        const now = Date.now();
+        if (row.expires_at <= now + 60000) {
+          if (!row.refresh_token || !googleClientId || !googleClientSecret) {
+            return sendJson(res, 401, { error: 'Google 登入已過期，請重新登入 Google 帳號' });
+          }
+          const refRes = await fetch('https://oauth2.googleapis.com/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+              client_id: googleClientId,
+              client_secret: googleClientSecret,
+              refresh_token: row.refresh_token,
+              grant_type: 'refresh_token',
+            }),
+          });
+          const refData = await refRes.json();
+          if (!refRes.ok || !refData.access_token) {
+            return sendJson(res, 401, { error: '無法自動續期 Google 權杖，請重新登入' });
+          }
+          accessToken = refData.access_token;
+          const nextExp = now + (Number(refData.expires_in || 3600) - 120) * 1000;
+          db.prepare('UPDATE gdrive_tokens SET access_token = ?, expires_at = ?, updated_at = ? WHERE user_id = ?').run(accessToken, nextExp, now, user.id);
+        }
+
+        const body = await readJsonBody(req);
+        const incomingVault = body.vault || {
+          schema: 'luminote-backup-v1',
+          exportedAt: now,
+          folders: db.prepare('SELECT * FROM folders WHERE user_id = ? AND deleted = 0').all(user.id).map(rowToFolder),
+          notes: db.prepare('SELECT * FROM notes WHERE user_id = ? AND deleted = 0').all(user.id).map(rowToNote),
+        };
+
+        // Ensure dedicated Drive folder "LumiNote Pro 雲端備份"
+        let folderId = row.folder_id;
+        if (!folderId) {
+          const q = encodeURIComponent("name='LumiNote Pro 雲端備份' and mimeType='application/vnd.google-apps.folder' and trashed=false");
+          const sRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)`, {
+            headers: { Authorization: `Bearer ${accessToken}` },
+          });
+          const sData = await sRes.json();
+          folderId = sData.files?.[0]?.id || null;
+          if (!folderId) {
+            const cRes = await fetch('https://www.googleapis.com/drive/v3/files', {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ name: 'LumiNote Pro 雲端備份', mimeType: 'application/vnd.google-apps.folder' }),
+            });
+            const cData = await cRes.json();
+            folderId = cData.id || null;
+          }
+        }
+
+        let fileId = row.file_id;
+        if (!fileId && folderId) {
+          const q = encodeURIComponent(`name='LumiNote-Pro-CloudVault.json' and '${folderId}' in parents and trashed=false`);
+          const fRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)`, {
+            headers: { Authorization: `Bearer ${accessToken}` },
+          });
+          const fData = await fRes.json();
+          fileId = fData.files?.[0]?.id || null;
+        }
+
+        let remoteVault = null;
+        if (fileId) {
+          const dlRes = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, {
+            headers: { Authorization: `Bearer ${accessToken}` },
+          });
+          if (dlRes.ok) {
+            remoteVault = await dlRes.json().catch(() => null);
+          }
+        }
+
+        // Timestamp-based bidirectional merge
+        const merged = { schema: 'luminote-backup-v1', exportedAt: now, folders: incomingVault.folders || [], notes: incomingVault.notes || [] };
+        if (remoteVault && Array.isArray(remoteVault.notes)) {
+          const nMap = new Map(merged.notes.map((n) => [n.id, n]));
+          for (const rn of remoteVault.notes) {
+            const ln = nMap.get(rn.id);
+            if (!ln || (rn.updatedAt || 0) > (ln.updatedAt || 0)) nMap.set(rn.id, rn);
+          }
+          merged.notes = [...nMap.values()];
+        }
+
+        const boundary = '-------luminote314159265';
+        const meta = fileId
+          ? { name: 'LumiNote-Pro-CloudVault.json', mimeType: 'application/json' }
+          : { name: 'LumiNote-Pro-CloudVault.json', mimeType: 'application/json', ...(folderId ? { parents: [folderId] } : {}) };
+        const multipart =
+          `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n` +
+          `--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(merged, null, 2)}\r\n--${boundary}--`;
+        const upUrl = fileId
+          ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(fileId)}?uploadType=multipart`
+          : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
+        const upRes = await fetch(upUrl, {
+          method: fileId ? 'PATCH' : 'POST',
+          headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': `multipart/related; boundary=${boundary}` },
+          body: multipart,
+        });
+        const upData = await upRes.json();
+        if (!upRes.ok) return sendJson(res, 502, { error: upData.error?.message || 'Google Drive 寫入失敗' });
+
+        fileId = upData.id || fileId;
+        db.prepare('UPDATE gdrive_tokens SET folder_id = ?, file_id = ?, updated_at = ? WHERE user_id = ?').run(folderId, fileId, now, user.id);
+
+        return sendJson(res, 200, {
+          syncedAt: now,
+          email: row.email,
+          folderId,
+          fileId,
+          folderUrl: folderId ? `https://drive.google.com/drive/folders/${folderId}` : '',
+          vault: merged,
+        });
+      }
+
+      if (req.method === 'DELETE' && pathname === '/api/gdrive/disconnect') {
+        const user = authenticate(req);
+        if (!user) return sendJson(res, 401, { error: '未授權' });
+        db.prepare('DELETE FROM gdrive_tokens WHERE user_id = ?').run(user.id);
+        return sendJson(res, 200, { disconnected: true });
+      }
+
       // Serve static files from /public
       if (req.method === 'GET' || req.method === 'HEAD') {
         const cleanPath = pathname === '/' ? '/index.html' : pathname;

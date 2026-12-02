@@ -5,6 +5,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -24,11 +25,25 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.URL;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -38,12 +53,15 @@ public class MainActivity extends Activity {
 
     private static final String VIRTUAL_HOST = "appassets.luminote.local";
     private static final String START_URL = "https://" + VIRTUAL_HOST + "/index.html";
+    private static final String PREFS_NAME = "luminote_google_oauth";
+    private static final String GDRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile";
     private static final int FILE_CHOOSER_REQ = 1001;
     private static final int PERMISSION_REQ = 1002;
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private PermissionRequest pendingWebPermission;
+    private volatile ServerSocket activeOAuthServer;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -90,7 +108,6 @@ public class MainActivity extends Activity {
                         headers.put("Cache-Control", "no-cache");
                         return new WebResourceResponse(mime, "UTF-8", 200, "OK", headers, is);
                     } catch (IOException e) {
-                        // Fallback to index.html for SPA routes
                         if (!path.contains(".")) {
                             try {
                                 InputStream is = getAssets().open("www/index.html");
@@ -175,6 +192,20 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onDestroy() {
+        closeOAuthServer();
+        super.onDestroy();
+    }
+
+    private void closeOAuthServer() {
+        ServerSocket ss = activeOAuthServer;
+        activeOAuthServer = null;
+        if (ss != null) {
+            try { ss.close(); } catch (IOException ignored) {}
+        }
+    }
+
+    @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         if (webView != null) {
@@ -241,6 +272,58 @@ public class MainActivity extends Activity {
         return "application/octet-stream";
     }
 
+    private String httpPostForm(String endpoint, Map<String, String> form) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, String> entry : form.entrySet()) {
+            if (entry.getValue() == null || entry.getValue().isEmpty()) continue;
+            if (sb.length() > 0) sb.append('&');
+            sb.append(URLEncoder.encode(entry.getKey(), "UTF-8"));
+            sb.append('=');
+            sb.append(URLEncoder.encode(entry.getValue(), "UTF-8"));
+        }
+        byte[] bodyBytes = sb.toString().getBytes(StandardCharsets.UTF_8);
+        HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(15000);
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(bodyBytes);
+        }
+        InputStream is = conn.getResponseCode() >= 400 ? conn.getErrorStream() : conn.getInputStream();
+        return readStream(is);
+    }
+
+    private String httpGetAuth(String endpoint, String bearerToken) throws IOException {
+        HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(15000);
+        conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
+        InputStream is = conn.getResponseCode() >= 400 ? conn.getErrorStream() : conn.getInputStream();
+        return readStream(is);
+    }
+
+    private String readStream(InputStream is) throws IOException {
+        if (is == null) return "{}";
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line);
+            return sb.toString();
+        }
+    }
+
+    private void notifyWebGoogleAuth(JSONObject payload) {
+        final String jsArg = JSONObject.quote(payload.toString());
+        runOnUiThread(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript("window.__onAndroidGoogleAuth && window.__onAndroidGoogleAuth(" + jsArg + ");", null);
+            }
+        });
+    }
+
     public class AndroidNativeBridge {
         @JavascriptInterface
         public boolean saveFile(String filename, String base64Content, String mimeType) {
@@ -281,6 +364,241 @@ public class MainActivity extends Activity {
             intent.putExtra(Intent.EXTRA_SUBJECT, title);
             intent.putExtra(Intent.EXTRA_TEXT, text);
             startActivity(Intent.createChooser(intent, "分享筆記"));
+        }
+
+        /**
+         * Native RFC 8252 OAuth 2.0 PKCE Loopback Login via System Browser.
+         * Avoids Google's WebView 403 block and stores a permanent refresh_token for continuous backup.
+         */
+        @JavascriptInterface
+        public void startGoogleLogin(final String clientId, final String clientSecret) {
+            new Thread(() -> {
+                closeOAuthServer();
+                try {
+                    ServerSocket server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+                    activeOAuthServer = server;
+                    server.setSoTimeout(180000);
+                    int port = server.getLocalPort();
+                    String redirectUri = "http://127.0.0.1:" + port + "/oauth2callback";
+
+                    // PKCE code_verifier & S256 code_challenge
+                    byte[] rand = new byte[32];
+                    new SecureRandom().nextBytes(rand);
+                    String codeVerifier = Base64.encodeToString(rand, Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+                    byte[] digest = MessageDigest.getInstance("SHA-256").digest(codeVerifier.getBytes(StandardCharsets.US_ASCII));
+                    String codeChallenge = Base64.encodeToString(digest, Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+
+                    String authUrl = "https://accounts.google.com/o/oauth2/v2/auth"
+                            + "?client_id=" + URLEncoder.encode(clientId, "UTF-8")
+                            + "&redirect_uri=" + URLEncoder.encode(redirectUri, "UTF-8")
+                            + "&response_type=code"
+                            + "&scope=" + URLEncoder.encode(GDRIVE_SCOPE, "UTF-8")
+                            + "&access_type=offline"
+                            + "&prompt=consent"
+                            + "&code_challenge=" + URLEncoder.encode(codeChallenge, "UTF-8")
+                            + "&code_challenge_method=S256";
+
+                    runOnUiThread(() -> {
+                        Intent browser = new Intent(Intent.ACTION_VIEW, Uri.parse(authUrl));
+                        browser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(browser);
+                    });
+
+                    Socket socket = server.accept();
+                    String authCode = null;
+                    String oauthError = null;
+                    try {
+                        BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+                        String reqLine = in.readLine();
+                        if (reqLine != null && reqLine.contains("?")) {
+                            String query = reqLine.split(" ")[1];
+                            query = query.substring(query.indexOf('?') + 1);
+                            for (String pair : query.split("&")) {
+                                String[] kv = pair.split("=", 2);
+                                if (kv.length == 2) {
+                                    String k = URLDecoder.decode(kv[0], "UTF-8");
+                                    String v = URLDecoder.decode(kv[1], "UTF-8");
+                                    if ("code".equals(k)) authCode = v;
+                                    if ("error".equals(k)) oauthError = v;
+                                }
+                            }
+                        }
+                        boolean okPage = authCode != null;
+                        String html = "<!DOCTYPE html><html lang=\"zh-Hant\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>LumiNote Pro</title></head><body style=\"font-family:-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#F5F5F7;margin:0\"><div style=\"background:#fff;padding:28px;border-radius:18px;text-align:center;box-shadow:0 8px 28px rgba(0,0,0,0.08);max-width:340px\"><div style=\"font-size:40px\">"
+                                + (okPage ? "✅" : "⚠️")
+                                + "</div><h2 style=\"margin:10px 0 6px\">"
+                                + (okPage ? "Google 登入成功！" : "授權已取消")
+                                + "</h2><p style=\"font-size:14px;color:#666\">請返回 <b>LumiNote Pro</b>，系統已自動開啟持續雲端備份。</p></div></body></html>";
+                        byte[] htmlBytes = html.getBytes(StandardCharsets.UTF_8);
+                        OutputStream out = socket.getOutputStream();
+                        String header = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " + htmlBytes.length + "\r\nConnection: close\r\n\r\n";
+                        out.write(header.getBytes(StandardCharsets.US_ASCII));
+                        out.write(htmlBytes);
+                        out.flush();
+                    } finally {
+                        try { socket.close(); } catch (IOException ignored) {}
+                        closeOAuthServer();
+                    }
+
+                    if (authCode == null) {
+                        JSONObject fail = new JSONObject();
+                        fail.put("ok", false);
+                        fail.put("error", oauthError != null ? oauthError : "未收到 Google 授權碼");
+                        notifyWebGoogleAuth(fail);
+                        return;
+                    }
+
+                    Map<String, String> form = new HashMap<>();
+                    form.put("code", authCode);
+                    form.put("client_id", clientId);
+                    if (clientSecret != null && !clientSecret.isEmpty()) {
+                        form.put("client_secret", clientSecret);
+                    }
+                    form.put("code_verifier", codeVerifier);
+                    form.put("redirect_uri", redirectUri);
+                    form.put("grant_type", "authorization_code");
+
+                    String tokenRespStr = httpPostForm("https://oauth2.googleapis.com/token", form);
+                    JSONObject tokenJson = new JSONObject(tokenRespStr);
+                    String accessToken = tokenJson.optString("access_token", "");
+                    String refreshToken = tokenJson.optString("refresh_token", "");
+                    long expiresIn = tokenJson.optLong("expires_in", 3600);
+                    if (accessToken.isEmpty()) {
+                        JSONObject fail = new JSONObject();
+                        fail.put("ok", false);
+                        fail.put("error", tokenJson.optString("error_description", "無法取得 Google 存取權杖"));
+                        notifyWebGoogleAuth(fail);
+                        return;
+                    }
+
+                    long expiresAt = System.currentTimeMillis() + (expiresIn - 120) * 1000L;
+                    String email = "";
+                    String name = "";
+                    try {
+                        JSONObject uJson = new JSONObject(httpGetAuth("https://www.googleapis.com/oauth2/v2/userinfo", accessToken));
+                        email = uJson.optString("email", "");
+                        name = uJson.optString("name", "");
+                    } catch (Exception ignored) {}
+
+                    SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+                    SharedPreferences.Editor ed = prefs.edit();
+                    ed.putString("clientId", clientId);
+                    ed.putString("clientSecret", clientSecret != null ? clientSecret : "");
+                    ed.putString("accessToken", accessToken);
+                    if (!refreshToken.isEmpty()) ed.putString("refreshToken", refreshToken);
+                    ed.putLong("expiresAt", expiresAt);
+                    ed.putString("email", email);
+                    ed.putString("name", name);
+                    ed.apply();
+
+                    // Bring LumiNote Pro back to foreground
+                    runOnUiThread(() -> {
+                        Intent back = new Intent(MainActivity.this, MainActivity.class);
+                        back.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                        startActivity(back);
+                    });
+
+                    JSONObject ok = new JSONObject();
+                    ok.put("ok", true);
+                    ok.put("accessToken", accessToken);
+                    ok.put("expiresAt", expiresAt);
+                    ok.put("email", email);
+                    ok.put("name", name);
+                    ok.put("hasRefreshToken", !prefs.getString("refreshToken", "").isEmpty());
+                    notifyWebGoogleAuth(ok);
+                } catch (Exception e) {
+                    closeOAuthServer();
+                    try {
+                        JSONObject fail = new JSONObject();
+                        fail.put("ok", false);
+                        fail.put("error", e.getMessage() != null ? e.getMessage() : "Google 登入逾時或失敗");
+                        notifyWebGoogleAuth(fail);
+                    } catch (Exception ignored) {}
+                }
+            }).start();
+        }
+
+        @JavascriptInterface
+        public String getGoogleAuthStatus() {
+            try {
+                SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+                String refresh = prefs.getString("refreshToken", "");
+                String access = prefs.getString("accessToken", "");
+                JSONObject obj = new JSONObject();
+                obj.put("connected", !refresh.isEmpty() || !access.isEmpty());
+                obj.put("hasRefreshToken", !refresh.isEmpty());
+                obj.put("email", prefs.getString("email", ""));
+                obj.put("name", prefs.getString("name", ""));
+                return obj.toString();
+            } catch (Exception e) {
+                return "{\"connected\":false}";
+            }
+        }
+
+        /**
+         * Silently returns a valid Google OAuth access token, auto-refreshing via refresh_token forever.
+         */
+        @JavascriptInterface
+        public String getFreshGoogleToken() {
+            try {
+                SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+                String accessToken = prefs.getString("accessToken", "");
+                long expiresAt = prefs.getLong("expiresAt", 0);
+                String email = prefs.getString("email", "");
+                long now = System.currentTimeMillis();
+
+                if (!accessToken.isEmpty() && expiresAt > now + 180000L) {
+                    JSONObject ok = new JSONObject();
+                    ok.put("accessToken", accessToken);
+                    ok.put("expiresAt", expiresAt);
+                    ok.put("email", email);
+                    return ok.toString();
+                }
+
+                String refreshToken = prefs.getString("refreshToken", "");
+                String clientId = prefs.getString("clientId", "");
+                String clientSecret = prefs.getString("clientSecret", "");
+                if (refreshToken.isEmpty() || clientId.isEmpty()) {
+                    JSONObject err = new JSONObject();
+                    err.put("error", "缺少永久續期權杖，請重新登入 Google 帳號");
+                    return err.toString();
+                }
+
+                Map<String, String> form = new HashMap<>();
+                form.put("client_id", clientId);
+                if (!clientSecret.isEmpty()) form.put("client_secret", clientSecret);
+                form.put("refresh_token", refreshToken);
+                form.put("grant_type", "refresh_token");
+
+                String respStr = httpPostForm("https://oauth2.googleapis.com/token", form);
+                JSONObject json = new JSONObject(respStr);
+                String newAccess = json.optString("access_token", "");
+                long expiresIn = json.optLong("expires_in", 3600);
+                if (newAccess.isEmpty()) {
+                    JSONObject err = new JSONObject();
+                    err.put("error", json.optString("error_description", "自動續期失敗，請重新登入 Google"));
+                    return err.toString();
+                }
+
+                long newExpiresAt = now + (expiresIn - 120) * 1000L;
+                prefs.edit()
+                        .putString("accessToken", newAccess)
+                        .putLong("expiresAt", newExpiresAt)
+                        .apply();
+
+                JSONObject ok = new JSONObject();
+                ok.put("accessToken", newAccess);
+                ok.put("expiresAt", newExpiresAt);
+                ok.put("email", email);
+                return ok.toString();
+            } catch (Exception e) {
+                return "{\"error\":\"" + (e.getMessage() != null ? e.getMessage().replace("\"", "'") : "續期錯誤") + "\"}";
+            }
+        }
+
+        @JavascriptInterface
+        public void signOutGoogle() {
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().clear().apply();
         }
     }
 }

@@ -22,7 +22,7 @@ APKSIGNER="$BUILD_TOOLS/apksigner"
 KEYSTORE="$SCRIPT_DIR/luminote-release.keystore"
 KEY_ALIAS="luminote"
 KEY_PASS="LumiNotePro2026!"
-OUT_APK="$DIST_DIR/LumiNote-Pro-v2.0.0.apk"
+OUT_APK="$DIST_DIR/LumiNote-Pro-v2.1.0.apk"
 
 echo "🎨 Generating high-res Android launcher icons..."
 python3 "$SCRIPT_DIR/generate-icons.py"

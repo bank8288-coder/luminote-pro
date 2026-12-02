@@ -426,23 +426,78 @@
           </div>
         </div>
 
-        <!-- Tab 4: Google Drive Cloud Sync -->
-        <div id="cloudTabGdrive" style="display:none;flex-direction:column;gap:11px">
-          <div style="font-size:13px;color:var(--text-secondary)">
-            直接將完整筆記保險庫 <code>LumiNote-Pro-CloudVault.json</code> 存入你的 Google 雲端硬碟（REST v3 API），支援跨裝置推拉合併。
+        <!-- Tab 4: Google Drive One-Click Login & Continuous Auto-Backup -->
+        <div id="cloudTabGdrive" style="display:none;flex-direction:column;gap:12px">
+          <!-- Signed Out View -->
+          <div id="gdSignedOutView" style="display:flex;flex-direction:column;gap:12px">
+            <div style="padding:14px;border-radius:12px;background:var(--bg-app);border:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:6px">
+              <div style="font-weight:700;font-size:14px">☁️ Google 雲端硬碟持續自動備份</div>
+              <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.55">
+                僅需登入一次 Google 帳號，系統就會自動在你的雲端硬碟建立 <b>「LumiNote Pro 雲端備份」</b> 專屬資料夾。之後每次編輯筆記都會自動背景備份並智慧雙向合併，權杖到期會自動續期，無需手動複製 Token。
+              </div>
+            </div>
+
+            <button id="gdGoogleSignInBtn" class="btn btn-primary" style="width:100%;padding:11px 16px;font-size:14px;gap:10px">
+              <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21.35 11.1H12v2.92h5.35c-.23 1.48-1.69 4.34-5.35 4.34-3.22 0-5.85-2.67-5.85-5.96S8.78 6.44 12 6.44c1.83 0 3.06.78 3.76 1.45l2.56-2.47C16.68 3.89 14.55 3 12 3 7.03 3 3 7.03 3 12s4.03 9 9 9c5.2 0 8.65-3.65 8.65-8.8 0-.59-.07-1.04-.15-1.1z"/></svg>
+              <span>以 Google 帳號登入並開啟持續備份</span>
+            </button>
+
+            <div id="gdModeHint" style="font-size:12px;color:var(--text-muted);text-align:center"></div>
+
+            <details id="gdClientConfigDetails" style="border:1px solid var(--border-subtle);border-radius:10px;padding:10px 12px;background:var(--bg-app)">
+              <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--text-secondary)">⚙️ 免伺服器直連設定（僅首次填一次 Google OAuth Client ID）</summary>
+              <div style="display:flex;flex-direction:column;gap:9px;margin-top:10px">
+                <div style="font-size:12px;color:var(--text-secondary);line-height:1.5">
+                  若未搭配自架伺服器，請至 <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener" style="color:var(--accent)">Google Cloud Console</a> 建立 OAuth 用戶端 ID（Android APK 請選「電腦版應用程式」；網頁版請選「網頁應用程式」並加入目前網址），儲存一次後即永久記住：
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="gdClientIdInput">Google OAuth Client ID</label>
+                  <input id="gdClientIdInput" type="text" class="text-input" placeholder="1234567890-xxxx.apps.googleusercontent.com" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="gdClientSecretInput">Client Secret（選填，Android 電腦版用戶端若 Google 要求時填入）</label>
+                  <input id="gdClientSecretInput" type="password" class="text-input" placeholder="GOCSPX-..." />
+                </div>
+                <button id="gdSaveClientBtn" class="btn btn-secondary btn-sm" style="align-self:flex-start">💾 儲存設定</button>
+              </div>
+            </details>
+
+            <details style="border:1px solid var(--border-subtle);border-radius:10px;padding:8px 12px">
+              <summary style="cursor:pointer;font-size:12px;color:var(--text-muted)">進階：手動貼上臨時 Access Token</summary>
+              <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+                <input id="gdAccessTokenInput" type="password" class="text-input" placeholder="ya29.a0Af..." />
+                <div style="display:flex;gap:8px">
+                  <button id="gdPushBtn" class="btn btn-secondary btn-sm" style="flex:1">⬆️ 手動上傳</button>
+                  <button id="gdPullBtn" class="btn btn-secondary btn-sm" style="flex:1">⬇️ 手動還原</button>
+                </div>
+              </div>
+            </details>
           </div>
-          <div class="field-group">
-            <label class="field-label" for="gdAccessTokenInput">Google OAuth Access Token（需具備 <code>drive.file</code> 權限）</label>
-            <input id="gdAccessTokenInput" type="password" class="text-input" placeholder="ya29.a0Af..." />
-          </div>
-          <div class="field-group">
-            <label class="field-label" for="gdFileIdInput">雲端檔案 ID（首次上傳留空將自動建立）</label>
-            <input id="gdFileIdInput" type="text" class="text-input" placeholder="自動搜尋或建立 LumiNote-Pro-CloudVault.json" />
-          </div>
-          <div id="gdStatusBox" style="font-size:12px;color:var(--text-muted)">狀態：等待連線</div>
-          <div style="display:flex;gap:8px">
-            <button id="gdPushBtn" class="btn btn-primary" style="flex:1">⬆️ 上傳至 Google Drive</button>
-            <button id="gdPullBtn" class="btn btn-secondary" style="flex:1">⬇️ 從 Google Drive 還原</button>
+
+          <!-- Signed In View (Continuous Auto-Backup Active) -->
+          <div id="gdSignedInView" style="display:none;flex-direction:column;gap:12px">
+            <div style="padding:14px;border-radius:12px;background:var(--bg-app);border:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:6px">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                <div style="font-weight:700;font-size:14.5px" id="gdSignedInEmail">☁️ Google 帳號已連結</div>
+                <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;background:hsla(152,68%,38%,0.16);color:var(--success)" id="gdLiveBadge">持續備份中</span>
+              </div>
+              <div style="font-size:12px;color:var(--text-secondary)" id="gdSyncDetailText">專屬資料夾：LumiNote Pro 雲端備份</div>
+              <div style="font-size:12px;color:var(--text-muted)" id="gdStatusBox">上次備份：等待同步</div>
+              <a id="gdOpenFolderLink" href="#" target="_blank" rel="noopener" style="display:none;font-size:12.5px;font-weight:600;color:var(--accent);text-decoration:none;margin-top:2px">📁 開啟 Google Drive 備份資料夾 ↗</a>
+            </div>
+
+            <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 13px;border-radius:10px;border:1px solid var(--border-subtle);background:var(--bg-elevated);cursor:pointer">
+              <div>
+                <div style="font-size:13px;font-weight:600">自動持續背景備份</div>
+                <div style="font-size:11.5px;color:var(--text-muted)">每次修改筆記 4 秒後自動靜默同步，離線恢復自動補傳</div>
+              </div>
+              <input id="gdAutoBackupToggle" type="checkbox" checked style="width:18px;height:18px;accent-color:var(--accent)" />
+            </label>
+
+            <div style="display:flex;gap:8px">
+              <button id="gdSyncNowBtn" class="btn btn-primary" style="flex:1">↻ 立即同步與備份</button>
+              <button id="gdDisconnectBtn" class="btn btn-danger">中斷連結</button>
+            </div>
           </div>
         </div>
 
